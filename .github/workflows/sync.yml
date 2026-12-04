@@ -1,43 +1,54 @@
-name: Rocky7842_OTA_provider
+name: OTA_provider
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: write
 
-on:
-  schedule:
-    - cron: '0 0 * * *' # 每天北京时间早上 8:00 自动运行一次
-  workflow_dispatch: # 支持手动点击 Run workflow 随时运行
+concurrency:
+  group: sync-ota-provider-main
+  cancel-in-progress: false
 
 jobs:
-  sync_latest_from_upstream:
-    runs-on: ubuntu-latest
-    if: ${{ github.repository_owner == github.actor }}
-
+  sync:
+    name: Align with upstream
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - name: Checkout target repo
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          ref: main
           fetch-depth: 0
-
-      - name: Sync upstream
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Align and push
+        env:
+          UPSTREAM: https://github.com/Rocky7842/OTA_provider.git
+          BRANCH: main
         run: |
-          set -euo pipefail
+          set -uo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          # 1. 添加原作者 upstream 仓库
-          git remote add upstream https://github.com/Rocky7842/OTA_provider.git
-
-          # 2. 获取原作者最新的分支信息
-          git fetch upstream main
-
-          # 3. 切换并合并原作者的 main 分支
-          git checkout main
-          git merge upstream/main --no-edit || {
-            echo "发现代码冲突，无法自动合并，请手动检查。"
+          git remote add upstream "$UPSTREAM" 2>/dev/null || git remote set-url upstream "$UPSTREAM"
+          if ! git fetch --quiet upstream "+refs/heads/$BRANCH:refs/remotes/upstream/$BRANCH"; then
+            echo "::error::fetch upstream/$BRANCH failed"
             exit 1
-          }
-
-          # 4. 推送到你自己的 Fork 仓库
-          git push origin main
+          fi
+          git read-tree -u --reset "refs/remotes/upstream/$BRANCH"
+          git checkout -q HEAD -- .github
+          git rm -r -q -f --ignore-unmatch LineageOS crDroid/9 crDroid/10 crDroid/11 crDroid/12
+          git rm -q -f --ignore-unmatch 'crDroid/13/*'
+          git checkout -q "refs/remotes/upstream/$BRANCH" -- crDroid/13/d1x.json crDroid/13/changelog_d1x.txt
+          git add -A
+          if git diff --cached --quiet; then
+            echo "already aligned with upstream/$BRANCH"
+            exit 0
+          fi
+          git commit -q -m "sync: follow upstream $(git rev-parse --short "refs/remotes/upstream/$BRANCH")"
+          if ! git push --quiet origin "HEAD:refs/heads/$BRANCH"; then
+            echo "::error::push failed"
+            exit 1
+          fi
+          echo "pushed $(git rev-parse --short HEAD) to $BRANCH"
