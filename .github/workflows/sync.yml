@@ -16,7 +16,7 @@ jobs:
   sync:
     name: Align with upstream
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -27,19 +27,28 @@ jobs:
         env:
           UPSTREAM: https://github.com/Rocky7842/OTA_provider.git
           BRANCH: main
+          KEEP: .github
         run: |
           set -uo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add upstream "$UPSTREAM" 2>/dev/null || git remote set-url upstream "$UPSTREAM"
-          if ! git fetch --quiet upstream "+refs/heads/$BRANCH:refs/remotes/upstream/$BRANCH"; then
-            echo "::error::fetch upstream/$BRANCH failed"
-            exit 1
-          fi
+          for i in 1 2 3 4 5; do
+            if git fetch --quiet --no-tags upstream "+refs/heads/$BRANCH:refs/remotes/upstream/$BRANCH"; then
+              break
+            fi
+            echo "fetch upstream failed (try $i), waiting"
+            sleep 10
+            if [ "$i" = 5 ]; then
+              echo "::error::fetch upstream/$BRANCH failed"
+              exit 1
+            fi
+          done
+          before=$(git rev-parse HEAD)
           git read-tree -u --reset "refs/remotes/upstream/$BRANCH"
-          git checkout -q HEAD -- .github
+          git checkout -q "$before" -- "$KEEP"
           git rm -r -q -f --ignore-unmatch LineageOS crDroid/9 crDroid/10 crDroid/11 crDroid/12
-          git rm -q -f --ignore-unmatch 'crDroid/13/*'
+          git rm -r -q -f --ignore-unmatch crDroid/13
           git checkout -q "refs/remotes/upstream/$BRANCH" -- crDroid/13/d1x.json crDroid/13/changelog_d1x.txt
           git add -A
           if git diff --cached --quiet; then
